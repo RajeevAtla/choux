@@ -220,7 +220,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run biome:check
-      - run: bun test scripts/pgx-chess.test.ts scripts/mctx-policy.test.ts
+      - run: bun test scripts/pgx-chess.test.ts scripts/mctx-policy.test.ts experiments/lc0/search.test.ts
       - run: bun run check
       - run: bun run evaluate
       - run: bun run build

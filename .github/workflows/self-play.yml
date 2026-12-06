@@ -9,6 +9,10 @@ on:
         description: Number of Choux versus Choux games using experimental mctx search
         type: number
         default: 4
+      leela_games:
+        description: Number of legacy Leela versus Leela games
+        type: number
+        default: 1
 
 permissions:
   contents: read
@@ -17,6 +21,9 @@ jobs:
   generate:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      LEELA_GAMES: ${{ github.event_name == 'schedule' && 1 || inputs.leela_games || 0 }}
+      CHOUX_LEELA_WEIGHTS: self-play/lc0/kbb1-64x6-260000.txt.gz
     steps:
       - uses: actions/checkout@v6
         with:
@@ -25,7 +32,15 @@ jobs:
       - run: bun install --frozen-lockfile
       - uses: ./.github/actions/setup-stockfish
         id: stockfish
-      - run: bun run self-play self-play/games.jsonl public/model.f32 16 96 "$GITHUB_RUN_ID" 4 "$MCTX_GAMES"
+      - name: Fetch pinned historical Leela weights
+        if: env.LEELA_GAMES != '0'
+        run: |
+          mkdir -p "$(dirname "$CHOUX_LEELA_WEIGHTS")"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://raw.githubusercontent.com/glinscott/lczero-weights/835e70c6d75bff678555ecc9371d194072bc8cc0/kbb1-64x6-260000.txt.gz \
+            --output "$CHOUX_LEELA_WEIGHTS"
+          printf '1c1ff3ff9e61f009377a30fa0bdf789d13c62436aed35c005b01a13ab62cbff1  %s\n' "$CHOUX_LEELA_WEIGHTS" | sha256sum --check --status
+      - run: bun run self-play self-play/games.jsonl public/model.f32 16 96 "$GITHUB_RUN_ID" 4 "$MCTX_GAMES" "$LEELA_GAMES"
         env:
           STOCKFISH: ${{ steps.stockfish.outputs.executable }}
           MCTX_GAMES: ${{ github.event_name == 'schedule' && 4 || inputs.mctx_games || 0 }}

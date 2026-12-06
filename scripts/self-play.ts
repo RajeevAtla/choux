@@ -1,4 +1,6 @@
 import { Chess, type Color, type Move } from 'chess.js';
+import { loadLeelaEvaluator } from '../experiments/lc0/evaluator';
+import { searchLeela } from '../experiments/lc0/search';
 import { chooseMove, evaluator } from '../src/engine';
 import { searchMctx } from '../src/mctx-search';
 import { coordinate, playCoordinate, result } from '../src/position';
@@ -14,12 +16,15 @@ const [
   seed = new Date().toISOString().slice(0, 10),
   stockfishCount = '0',
   mctxCount = '0',
+  leelaCount = '0',
 ] = Bun.argv.slice(2);
 
 const games = Number(gameCount);
 const plies = Number(plyLimit);
 const stockfishGames = Number(stockfishCount);
 const mctxGames = Number(mctxCount);
+const leelaGames = Number(leelaCount);
+const leelaSimulations = 4;
 const openingPlies = 6;
 const stockfishNodes = 4_000;
 const trainingOpenings = [
@@ -48,10 +53,12 @@ if (
 if (
   !Number.isInteger(mctxGames) ||
   mctxGames < 0 ||
-  mctxGames + stockfishGames > games
+  !Number.isInteger(leelaGames) ||
+  leelaGames < 0 ||
+  leelaGames + mctxGames + stockfishGames > games
 )
   throw new Error(
-    'Stockfish and mctx game counts cannot exceed the batch size.',
+    'Stockfish, mctx and Leela game counts cannot exceed the batch size.',
   );
 
 const checkpoint = await Bun.file(checkpointPath).arrayBuffer();
@@ -60,6 +67,11 @@ const seedHash = new Bun.CryptoHasher('sha256').update(seed).digest();
 const rng = random(seedHash.readUInt32LE(0));
 const openingOffset = seedHash.readUInt32LE(4) % trainingOpenings.length;
 const evaluate = await evaluator(checkpoint);
+const leela = leelaGames
+  ? await loadLeelaEvaluator(
+      Bun.env.CHOUX_LEELA_WEIGHTS ?? 'self-play/lc0/kbb1-64x6-260000.txt.gz',
+    )
+  : undefined;
 const records = [];
 const stockfish = stockfishGames
   ? await startStockfish(Bun.env.STOCKFISH ?? 'stockfish')
@@ -72,6 +84,10 @@ try {
     const opponent = index < stockfishGames ? stockfish : undefined;
     const useMctx =
       index >= stockfishGames && index < stockfishGames + mctxGames;
+    const useLeela =
+      leela &&
+      index >= stockfishGames + mctxGames &&
+      index < stockfishGames + mctxGames + leelaGames;
     const policyTargets = new Map<
       number,
       NonNullable<Awaited<ReturnType<typeof searchMctx>>>['policy']
@@ -102,9 +118,12 @@ try {
         );
         playedScores.set(moves.length, points);
         played = playCoordinate(game, best);
-      } else if (useMctx) {
-        const search = await searchMctx(game, evaluate);
-        if (!search) throw new Error('mctx found no move in a live position.');
+      } else if (useMctx || useLeela) {
+        const search = useLeela
+          ? await searchLeela(game, leela.evaluate, leelaSimulations)
+          : await searchMctx(game, evaluate);
+        if (!search)
+          throw new Error('Tree search found no move in a live position.');
         if (search.simulations > 0)
           policyTargets.set(moves.length, search.policy);
         played = game.move(search.move);
@@ -137,16 +156,17 @@ try {
     records.push({
       schema: 1,
       source: 'self-play',
-      model,
+      model: useLeela ? leela.hash : model,
       seed,
       moves,
       result: result(game) ?? null,
-      ...(useMctx && {
-        search: 'mctx-js-v1',
+      ...((useMctx || useLeela) && {
+        search: useLeela ? 'leela-puct-v1' : 'mctx-js-v1',
         policyTargets: Object.fromEntries(
           [...policyTargets].filter(([ply]) => sampledPly(ply, moves.length)),
         ),
       }),
+      ...(useLeela && { searchSimulations: leelaSimulations }),
       ...(opponent && {
         opponent: opponent.name,
         stockfishSide,
@@ -165,7 +185,7 @@ await Bun.write(
 const total = records.reduce((sum, game) => sum + game.moves.length, 0);
 const finished = records.filter((game) => game.result !== null).length;
 console.log(
-  `Saved ${records.length} games (${stockfishGames} against Stockfish, ${mctxGames} with mctx, ${total} plies, ${finished} finished) from ${model.slice(0, 12)} to ${output}.`,
+  `Saved ${records.length} games (${stockfishGames} against Stockfish, ${mctxGames} with mctx, ${leelaGames} with Leela, ${total} plies, ${finished} finished) to ${output}.`,
 );
 
 // The Wasm thread pool can keep Bun alive after the games are written.

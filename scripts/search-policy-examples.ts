@@ -22,7 +22,11 @@ export async function searchPolicyExamples(path: string) {
   );
   const examples: { features: number[]; weight: number }[][] = [];
   for (const game of await readGames<SearchGame>(path)) {
-    if (game.search !== 'mctx-js-v1' || !game.policyTargets) continue;
+    if (
+      (game.search !== 'mctx-js-v1' && game.search !== 'leela-puct-v1') ||
+      !game.policyTargets
+    )
+      continue;
     const position = new Chess();
     for (const [ply, uci] of game.moves.entries()) {
       const target = game.policyTargets[ply];
