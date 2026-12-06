@@ -6,6 +6,7 @@ import {
   evaluator,
   moveBudgetMs,
 } from '../src/engine';
+import { chooseMoveMctx } from '../src/mctx-search';
 import { coordinate } from '../src/position';
 import { referencePositions } from './reference-positions';
 import { nodes, startStockfish } from './stockfish';
@@ -24,15 +25,17 @@ type Comparison = {
   incumbent: ScoredMove;
 };
 
-const [candidatePath, incumbentPath, output, mode] = Bun.argv.slice(2);
+const [candidatePath, incumbentPath, output, mode, unexpected] =
+  Bun.argv.slice(2);
 if (
   !candidatePath ||
   !incumbentPath ||
   !output ||
-  (mode && mode !== '--search-ab')
+  unexpected ||
+  (mode && mode !== '--search-ab' && mode !== '--mctx-ab')
 ) {
   throw new Error(
-    'Usage: bun run benchmark:strength <candidate> <incumbent> <report> [--search-ab]',
+    'Usage: bun run benchmark:strength <candidate> <incumbent> <report> [--search-ab | --mctx-ab]',
   );
 }
 
@@ -51,8 +54,18 @@ const [candidate, incumbent] = await Promise.all([
 if (mode && candidate.hash !== incumbent.hash)
   throw new Error('Search comparison requires identical checkpoint weights.');
 
-const incumbentSearch = mode ? chooseMoveBaseline : chooseMove;
-const candidateSearch = mode ? chooseMoveTactical : chooseMove;
+const incumbentSearch =
+  mode === '--search-ab'
+    ? chooseMoveBaseline
+    : mode
+      ? chooseMove
+      : chooseMoveMctx;
+const candidateSearch =
+  mode === '--mctx-ab'
+    ? chooseMoveMctx
+    : mode === '--search-ab'
+      ? chooseMoveTactical
+      : chooseMoveMctx;
 async function timedSearch(
   search: typeof chooseMove,
   game: Chess,
@@ -66,7 +79,7 @@ async function timedSearch(
 const stockfish = await startStockfish(Bun.env.STOCKFISH ?? 'stockfish');
 try {
   const evaluateCandidate = await evaluator(candidate.bytes);
-  if (mode) evaluateCandidate.movePrior = undefined;
+  if (mode === '--search-ab') evaluateCandidate.movePrior = undefined;
   const evaluateIncumbent =
     candidate.hash === incumbent.hash
       ? evaluateCandidate
@@ -121,9 +134,9 @@ try {
     };
   }
   const report = {
-    suite: 'choux-reference-v2',
+    suite: mode ? 'choux-reference-v2' : 'choux-reference-v3-mctx',
     moveBudgetMs,
-    mode: mode ? 'search-ab' : 'checkpoints',
+    mode: mode?.slice(2) ?? 'checkpoints',
     engine: stockfish.name,
     nodes,
     positionCount: positions.length,
@@ -133,7 +146,7 @@ try {
   };
   await Bun.write(output, `${JSON.stringify(report, null, 2)}\n`);
   console.log(
-    `${report.engine}, ${report.positionCount} positions. Mean expected-score loss: candidate ${report.candidate.meanLoss} pp, incumbent ${report.incumbent.meanLoss} pp.`,
+    `${report.mode}: ${report.engine}, ${report.positionCount} positions. Mean expected-score loss: candidate ${report.candidate.meanLoss} pp, incumbent ${report.incumbent.meanLoss} pp.`,
   );
 } finally {
   stockfish.close();

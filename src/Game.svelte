@@ -66,7 +66,8 @@ function updateTurn() {
       checkpoint,
       id: ++id,
       moves: [...moves],
-      search: search === 'mctx' || search === 'tactical' ? search : undefined,
+      search:
+        search === 'baseline' || search === 'tactical' ? search : undefined,
     });
   }
 }

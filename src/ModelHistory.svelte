@@ -88,6 +88,8 @@ $effect(() => {
             >
             {#if entry.suite === 'choux-reference-v1'}
               <small class="note">Uncapped search benchmark</small>
+            {:else if entry.suite === 'choux-reference-v2'}
+              <small class="note">Previous search benchmark</small>
             {/if}
           </th>
           <td>{entry.incumbent.meanLoss.toFixed(2)}</td>

@@ -1,6 +1,6 @@
 export type EngineRequest = { id: number; checkpoint: string } & (
   | { type: 'load' }
-  | { type: 'move'; moves: string[]; search?: 'tactical' | 'mctx' }
+  | { type: 'move'; moves: string[]; search?: 'tactical' | 'baseline' }
 );
 
 export type EngineResponse = { id: number } & (

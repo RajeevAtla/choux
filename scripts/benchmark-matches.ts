@@ -6,13 +6,22 @@ import {
   evaluator,
   moveBudgetMs,
 } from '../src/engine';
+import { chooseMoveMctx } from '../src/mctx-search';
 import { coordinate, playCoordinate, result } from '../src/position';
 import { referenceOpenings } from './reference-positions';
 import { startStockfish } from './stockfish';
 
-const [candidatePath, incumbentPath, output, pairsArg = '2', pliesArg = '200'] =
-  Bun.argv.slice(2).filter((argument) => argument !== '--search-ab');
-const searchAB = Bun.argv.slice(2).includes('--search-ab');
+const args = Bun.argv.slice(2);
+const modes = args.filter((argument) => argument.startsWith('--'));
+const [mode] = modes;
+const [
+  candidatePath,
+  incumbentPath,
+  output,
+  pairsArg = '2',
+  pliesArg = '200',
+  unexpected,
+] = args.filter((argument) => !argument.startsWith('--'));
 const pairs = Number(pairsArg);
 const plyLimit = Number(pliesArg);
 const stockfishNodes = 4_000;
@@ -20,6 +29,9 @@ if (
   !candidatePath ||
   !incumbentPath ||
   !output ||
+  unexpected ||
+  modes.length > 1 ||
+  (mode && mode !== '--search-ab' && mode !== '--mctx-ab') ||
   !Number.isInteger(pairs) ||
   pairs < 1 ||
   pairs > referenceOpenings.length ||
@@ -28,7 +40,7 @@ if (
   plyLimit > 512
 ) {
   throw new Error(
-    'Usage: bun run benchmark:matches <candidate> <incumbent> <report> [opening pairs] [plies after opening] [--search-ab]',
+    'Usage: bun run benchmark:matches <candidate> <incumbent> <report> [opening pairs] [plies after opening] [--search-ab | --mctx-ab]',
   );
 }
 
@@ -48,17 +60,27 @@ const [candidate, incumbent] = await Promise.all([
   checkpoint(candidatePath),
   checkpoint(incumbentPath),
 ]);
-if (searchAB && candidate.hash !== incumbent.hash)
+if (mode && candidate.hash !== incumbent.hash)
   throw new Error('Search comparison requires identical checkpoint weights.');
 const evaluateCandidate = await evaluator(candidate.bytes);
-if (searchAB) evaluateCandidate.movePrior = undefined;
+if (mode === '--search-ab') evaluateCandidate.movePrior = undefined;
 const evaluateIncumbent =
   candidate.hash === incumbent.hash
     ? evaluateCandidate
     : await evaluator(incumbent.bytes);
 const searches = {
-  candidate: searchAB ? chooseMoveTactical : chooseMove,
-  incumbent: searchAB ? chooseMoveBaseline : chooseMove,
+  candidate:
+    mode === '--mctx-ab'
+      ? chooseMoveMctx
+      : mode === '--search-ab'
+        ? chooseMoveTactical
+        : chooseMoveMctx,
+  incumbent:
+    mode === '--search-ab'
+      ? chooseMoveBaseline
+      : mode
+        ? chooseMove
+        : chooseMoveMctx,
 };
 const stockfish = await startStockfish(Bun.env.STOCKFISH ?? 'stockfish');
 
@@ -128,6 +150,10 @@ function latency(samples: number[]) {
 
 const series = [];
 try {
+  const reportMode = mode?.slice(2) ?? 'checkpoints';
+  console.log(
+    `${reportMode}: ${pairs} paired openings, ${moveBudgetMs} ms per move.`,
+  );
   const pairings = [
     ['candidate', 'stockfish'],
     ['incumbent', 'stockfish'],
@@ -156,7 +182,7 @@ try {
     `${JSON.stringify(
       {
         suite: 'choux-matches-v1',
-        mode: searchAB ? 'search-ab' : 'checkpoints',
+        mode: reportMode,
         candidate: candidate.hash,
         incumbent: incumbent.hash,
         stockfish: stockfish.name,

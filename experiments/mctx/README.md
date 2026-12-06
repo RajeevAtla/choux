@@ -20,7 +20,7 @@ its Pgx action ID, and the improved distribution over legal moves. Use
 `--checkpoint` to select a different Choux checkpoint. The offline experiment
 uses the value network and uniform legal move priors.
 
-Browser play offers `?search=mctx` as an opt-in mode. That implementation adapts
+Browser play uses the JAX-JS search by default. That implementation adapts
 sequential halving and visit-based tree selection to chess.js transitions and
 JAX-JS evaluation. It uses a soft 200 ms budget instead of a fixed simulation
 count, and also uses the learned move prior when the checkpoint has one.
