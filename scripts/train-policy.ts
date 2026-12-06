@@ -7,26 +7,35 @@ import {
   readMovePolicy,
 } from '../src/move-policy';
 import { coordinate } from '../src/position';
+import { searchPolicyExamples } from './search-policy-examples';
 import { startStockfish } from './stockfish';
 
 type Position = { fen: string; bestMove: string };
 type Target = { features: number[]; weight: number };
-const [modelPath, positionsPath] = Bun.argv.slice(2);
+const [modelPath, positionsPath, selfPlayPath] = Bun.argv.slice(2);
 if (!modelPath || !positionsPath)
-  throw new Error('Usage: bun scripts/train-policy.ts <candidate> <positions>');
+  throw new Error(
+    'Usage: bun scripts/train-policy.ts <candidate> <positions> [self-play]',
+  );
 const positions: Position[] = await Bun.file(positionsPath).json();
-if (!positions.length) {
-  console.log('No Stockfish positions available for policy training.');
+const searchExamples = selfPlayPath
+  ? await searchPolicyExamples(selfPlayPath)
+  : [];
+if (!positions.length && !searchExamples.length) {
+  console.log('No positions available for policy training.');
   process.exit(0);
 }
 
 const checkpoint = await Bun.file(modelPath).arrayBuffer();
 const evaluate = await evaluator(checkpoint);
 const examples: Target[][] = [];
-const stockfish = await startStockfish(Bun.env.STOCKFISH ?? 'stockfish');
+const stockfish = positions.length
+  ? await startStockfish(Bun.env.STOCKFISH ?? 'stockfish')
+  : undefined;
 try {
   const unique = new Map(positions.map((position) => [position.fen, position]));
   for (const { fen, bestMove } of [...unique.values()].slice(0, 64)) {
+    if (!stockfish) break;
     const game = new Chess(fen);
     const legal = game.moves({ verbose: true });
     const best = legal.find((move) => coordinate(move) === bestMove);
@@ -56,8 +65,10 @@ try {
     );
   }
 } finally {
-  stockfish.close();
+  stockfish?.close();
 }
+const stockfishExamples = examples.length;
+examples.push(...searchExamples);
 if (!examples.length) {
   console.log('No legal move shortlists available for policy training.');
   process.exit(0);
@@ -89,6 +100,6 @@ if (!readMovePolicy(bytes))
   throw new Error('Policy checkpoint failed to load.');
 await Bun.write(modelPath, bytes);
 console.log(
-  `Trained move policy on ${examples.length} Stockfish move shortlists.`,
+  `Trained move policy on ${stockfishExamples} Stockfish shortlists and ${searchExamples.length} search policies.`,
 );
 process.exit(0);

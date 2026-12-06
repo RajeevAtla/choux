@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "27 * * * *"
   workflow_dispatch:
+    inputs:
+      mctx_games:
+        description: Number of Choux versus Choux games using experimental mctx search
+        type: number
+        default: 4
 
 permissions:
   contents: read
@@ -20,9 +25,10 @@ jobs:
       - run: bun install --frozen-lockfile
       - uses: ./.github/actions/setup-stockfish
         id: stockfish
-      - run: bun run self-play self-play/games.jsonl public/model.f32 16 96 "$GITHUB_RUN_ID" 4
+      - run: bun run self-play self-play/games.jsonl public/model.f32 16 96 "$GITHUB_RUN_ID" 4 "$MCTX_GAMES"
         env:
           STOCKFISH: ${{ steps.stockfish.outputs.executable }}
+          MCTX_GAMES: ${{ github.event_name == 'schedule' && 4 || inputs.mctx_games || 0 }}
       - uses: actions/upload-artifact@v7
         with:
           name: choux-self-play

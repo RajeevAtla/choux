@@ -1,5 +1,6 @@
 import { Chess, type Color, type Move } from 'chess.js';
 import { chooseMove, evaluator } from '../src/engine';
+import { searchMctx } from '../src/mctx-search';
 import { coordinate, playCoordinate, result } from '../src/position';
 import { maxGamePlies } from '../src/submission';
 import { random, sampledPly } from './examples';
@@ -12,11 +13,13 @@ const [
   plyLimit = '96',
   seed = new Date().toISOString().slice(0, 10),
   stockfishCount = '0',
+  mctxCount = '0',
 ] = Bun.argv.slice(2);
 
 const games = Number(gameCount);
 const plies = Number(plyLimit);
 const stockfishGames = Number(stockfishCount);
+const mctxGames = Number(mctxCount);
 const openingPlies = 6;
 const stockfishNodes = 4_000;
 const trainingOpenings = [
@@ -42,6 +45,14 @@ if (
     'Stockfish game count must be an integer from 0 to game count.',
   );
 }
+if (
+  !Number.isInteger(mctxGames) ||
+  mctxGames < 0 ||
+  mctxGames + stockfishGames > games
+)
+  throw new Error(
+    'Stockfish and mctx game counts cannot exceed the batch size.',
+  );
 
 const checkpoint = await Bun.file(checkpointPath).arrayBuffer();
 const model = new Bun.CryptoHasher('sha256').update(checkpoint).digest('hex');
@@ -59,6 +70,12 @@ try {
     const game = new Chess();
     const moves: string[] = [];
     const opponent = index < stockfishGames ? stockfish : undefined;
+    const useMctx =
+      index >= stockfishGames && index < stockfishGames + mctxGames;
+    const policyTargets = new Map<
+      number,
+      NonNullable<Awaited<ReturnType<typeof searchMctx>>>['policy']
+    >();
     const stockfishSide: Color = index % 2 === 0 ? 'b' : 'w';
     const opening =
       trainingOpenings[
@@ -85,6 +102,12 @@ try {
         );
         playedScores.set(moves.length, points);
         played = playCoordinate(game, best);
+      } else if (useMctx) {
+        const search = await searchMctx(game, evaluate);
+        if (!search) throw new Error('mctx found no move in a live position.');
+        if (search.simulations > 0)
+          policyTargets.set(moves.length, search.policy);
+        played = game.move(search.move);
       } else {
         const move = await chooseMove(game, evaluate);
         if (!move)
@@ -118,6 +141,12 @@ try {
       seed,
       moves,
       result: result(game) ?? null,
+      ...(useMctx && {
+        search: 'mctx-js-v1',
+        policyTargets: Object.fromEntries(
+          [...policyTargets].filter(([ply]) => sampledPly(ply, moves.length)),
+        ),
+      }),
       ...(opponent && {
         opponent: opponent.name,
         stockfishSide,
@@ -136,7 +165,7 @@ await Bun.write(
 const total = records.reduce((sum, game) => sum + game.moves.length, 0);
 const finished = records.filter((game) => game.result !== null).length;
 console.log(
-  `Saved ${records.length} games (${stockfishGames} against Stockfish, ${total} plies, ${finished} finished) from ${model.slice(0, 12)} to ${output}.`,
+  `Saved ${records.length} games (${stockfishGames} against Stockfish, ${mctxGames} with mctx, ${total} plies, ${finished} finished) from ${model.slice(0, 12)} to ${output}.`,
 );
 
 // The Wasm thread pool can keep Bun alive after the games are written.
