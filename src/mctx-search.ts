@@ -1,8 +1,11 @@
 import type { Chess, Move } from 'chess.js';
 import { moveBudgetMs, rankMoves } from './engine';
+import { evaluateMctxPolicy } from './mctx-policy';
+import { pgxAction } from './pgx-chess';
 
 type Evaluate = Parameters<typeof rankMoves>[1];
 type Edge = {
+  index: number;
   move: Move;
   estimate: number;
   terminal: boolean;
@@ -15,23 +18,16 @@ type Edge = {
 const maxRootActions = 8;
 const maxDepth = 4;
 
-function mean(edge: Edge) {
-  return edge.visits ? edge.total / edge.visits : edge.estimate;
-}
-
-function improvedLogit(edge: Edge) {
-  return edge.prior + 2 * mean(edge);
-}
-
 async function edges(
   game: Chess,
   evaluate: Evaluate,
   deadline: number,
 ): Promise<Edge[]> {
   const ranked = await rankMoves(game, evaluate, deadline);
-  return ranked.map(({ move, score, terminal }) => {
+  return ranked.map(({ move, score, terminal }, index) => {
     const estimate = Math.min(1, score);
     return {
+      index,
       move,
       estimate,
       terminal,
@@ -42,43 +38,34 @@ async function edges(
   });
 }
 
-// Follow the improved policy while accounting for simulations already spent.
-function nextEdge(children: Edge[]) {
-  const logits = children.map(improvedLogit);
-  const max = Math.max(...logits);
-  const weights = logits.map((logit) => Math.exp(logit - max));
-  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
-  const visits = children.reduce((sum, child) => sum + child.visits, 0);
-  let best = -Infinity;
-  let chosen = children[0];
-  for (const [index, child] of children.entries()) {
-    const priority = weights[index] / totalWeight - child.visits / (visits + 1);
-    if (priority > best) {
-      best = priority;
-      chosen = child;
-    }
-  }
-  return chosen;
-}
-
 // Adapt Gumbel MuZero's root sequential halving for deterministic browser play.
-export async function chooseMoveMctx(
+async function search(
   game: Chess,
   evaluate: Evaluate,
-  budgetMs = moveBudgetMs,
+  budgetMs: number,
+  includePolicy: boolean,
 ) {
+  const immediate = (move: Move) => ({
+    move,
+    policy: includePolicy ? [{ action: pgxAction(move), probability: 1 }] : [],
+    simulations: 0,
+  });
   if (game.isGameOver()) return undefined;
   const deadline = performance.now() + budgetMs;
   const legal = game.moves({ verbose: true });
   const mate = legal.find((move) => move.san.endsWith('#'));
-  if (mate || legal.length <= 1) return mate ?? legal[0];
-  if (performance.now() >= deadline) return legal[0];
+  if (mate || legal.length === 1) return immediate(mate ?? legal[0]);
+  if (performance.now() >= deadline) return immediate(legal[0]);
 
-  let root = (await edges(game, evaluate, deadline))
+  const allActions = await edges(game, evaluate, deadline);
+  let root = [...allActions]
     .sort((a, b) => b.prior - a.prior)
     .slice(0, maxRootActions);
-  if (!root.length) return legal[0];
+  if (!root.length) return immediate(legal[0]);
+  const value = allActions[0].estimate;
   let best = root[0];
+  let rootPolicy: Float32Array | undefined;
+  let simulations = 0;
 
   async function simulate(
     edge: Edge,
@@ -90,7 +77,11 @@ export async function chooseMoveMctx(
       game.move(edge.move);
       try {
         if (edge.children?.length) {
-          const response = await simulate(nextEdge(edge.children), depth - 1);
+          const { action } = await evaluateMctxPolicy(
+            edge.children,
+            -edge.estimate,
+          );
+          const response = await simulate(edge.children[action], depth - 1);
           if (response === undefined) return undefined;
           value = -response;
         } else {
@@ -107,20 +98,45 @@ export async function chooseMoveMctx(
     return value;
   }
 
-  for (let round = 0; root.length > 1; round++) {
+  rounds: for (let round = 0; root.length > 1; round++) {
     const target = 2 ** round;
     for (let visit = 0; visit < target; visit++) {
       for (const edge of root) {
-        if ((await simulate(edge, maxDepth)) === undefined) return best.move;
+        if ((await simulate(edge, maxDepth)) === undefined) break rounds;
+        simulations++;
       }
       // Equal simulation counts let incomplete rounds use the last fair pass.
-      best = root.reduce((leader, edge) =>
-        improvedLogit(edge) > improvedLogit(leader) ? edge : leader,
-      );
+      const improved = await evaluateMctxPolicy(allActions, value);
+      rootPolicy = improved.probabilities;
+      root.sort((a, b) => improved.logits[b.index] - improved.logits[a.index]);
+      best = root[0];
     }
-    root = root
-      .sort((a, b) => improvedLogit(b) - improvedLogit(a))
-      .slice(0, Math.ceil(root.length / 2));
+    root = root.slice(0, Math.ceil(root.length / 2));
   }
-  return best.move;
+
+  const policy: { action: number; probability: number }[] = [];
+  if (includePolicy) {
+    rootPolicy ??= (await evaluateMctxPolicy(allActions, value)).probabilities;
+    for (const [index, probability] of rootPolicy.entries()) {
+      if (probability > 0)
+        policy.push({ action: pgxAction(allActions[index].move), probability });
+    }
+  }
+  return { move: best.move, policy, simulations };
+}
+
+export function searchMctx(
+  game: Chess,
+  evaluate: Evaluate,
+  budgetMs = moveBudgetMs,
+) {
+  return search(game, evaluate, budgetMs, true);
+}
+
+export async function chooseMoveMctx(
+  game: Chess,
+  evaluate: Evaluate,
+  budgetMs = moveBudgetMs,
+) {
+  return (await search(game, evaluate, budgetMs, false))?.move;
 }
