@@ -27,6 +27,8 @@ type Weights = ReturnType<typeof tensors>;
 const batchSize = 64;
 const maxEpochs = 36;
 const patience = 4;
+const warmStart = Bun.env.CHOUX_WARM_START === '1';
+const learningRate = warmStart ? 0.008 : 0.032;
 const gradient = grad(
   (weights: Weights, features: np.Array, targets: np.Array) =>
     np.square(forward(features, ...weights).sub(targets)).mean(),
@@ -35,10 +37,10 @@ const step = jit(
   (weights: Weights, features: np.Array, targets: np.Array): Weights => {
     const update = gradient(references(weights), features, targets);
     return [
-      weights[0].sub(update[0].mul(0.032)),
-      weights[1].sub(update[1].mul(0.032)),
-      weights[2].sub(update[2].mul(0.032)),
-      weights[3].sub(update[3].mul(0.032)),
+      weights[0].sub(update[0].mul(learningRate)),
+      weights[1].sub(update[1].mul(learningRate)),
+      weights[2].sub(update[2].mul(learningRate)),
+      weights[3].sub(update[3].mul(learningRate)),
     ];
   },
 );
@@ -83,23 +85,25 @@ async function serialize(weights: Weights) {
   return bytes;
 }
 
-if (!(await init('wasm')).includes('wasm'))
-  throw new Error('Wasm initialization failed.');
-defaultDevice('wasm');
 const [
   output = 'public/model.f32',
   dataset = datasetPath,
   incumbent = output,
   selfPlayDataset,
 ] = Bun.argv.slice(2);
-const randomize = random(48902);
-let weights = tensors(
-  Float32Array.from({ length: WEIGHT_COUNT }, () => (randomize() - 0.5) * 0.16),
-);
 const incumbentFile = Bun.file(incumbent);
 const incumbentBytes = (await incumbentFile.exists())
   ? await incumbentFile.arrayBuffer()
   : undefined;
+if (warmStart && !incumbentBytes)
+  throw new Error('Warm-start training requires an incumbent checkpoint.');
+if (!(await init('wasm')).includes('wasm'))
+  throw new Error('Wasm initialization failed.');
+defaultDevice('wasm');
+const randomize = random(48902);
+const randomWeights = tensors(
+  Float32Array.from({ length: WEIGHT_COUNT }, () => (randomize() - 0.5) * 0.16),
+);
 const games = (await readGames(dataset)).slice(-256);
 const seen = new Set<string>();
 const distinct = (game: { moves: string[] }) => {
@@ -143,13 +147,20 @@ if (stockfish && Bun.env.CHOUX_POLICY_POSITIONS)
   );
 const heuristicValidation = generate(16, 93285);
 const validation = stockfish?.validation ?? heuristicValidation;
-const baseline = await error(weights, validation);
+const baseline = await error(randomWeights, validation);
 const incumbentWeights = incumbentBytes
   ? tensors(unpack(incumbentBytes))
   : undefined;
 const bestPublished = incumbentWeights
   ? await error(incumbentWeights, validation)
   : Infinity;
+let weights =
+  warmStart && incumbentWeights ? references(incumbentWeights) : randomWeights;
+const initialMae = warmStart ? bestPublished : baseline;
+const initialization = warmStart ? 'incumbent' : 'random';
+console.log(
+  `Initializing weights from ${initialization === 'incumbent' ? 'the incumbent checkpoint' : 'the seeded random baseline'} with learning rate ${learningRate}. Initial MAE ${initialMae.toFixed(4)}.`,
+);
 const submittedPositions = fromGames(
   submittedGames,
   excludedPositions,
@@ -247,6 +258,9 @@ if (reportPath) {
       candidateMae: roundTrip,
       incumbentMae: Number.isFinite(bestPublished) ? bestPublished : null,
       trainingPositions: training.length,
+      initialization,
+      learningRate,
+      initialMae,
       epochsRun,
       bestEpoch,
       issueGames: submittedGames.length,

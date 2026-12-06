@@ -19,6 +19,10 @@ on:
         description: Play full matches against Stockfish and the incumbent when retraining
         type: boolean
         default: false
+      warm_start:
+        description: Fine-tune the published value checkpoint at a lower learning rate
+        type: boolean
+        default: false
 
 concurrency:
   group: choux-${{ github.event_name == 'pull_request' && github.ref || github.ref_name }}
@@ -123,12 +127,13 @@ jobs:
         env:
           CHOUX_TRAINING_REPORT: ${{ runner.temp }}/training-report.json
           CHOUX_TRAINING_STOCKFISH: "1"
+          CHOUX_WARM_START: ${{ inputs.warm_start && '1' || '0' }}
           CHOUX_POLICY_POSITIONS: ${{ runner.temp }}/policy-positions.json
           STOCKFISH: ${{ steps.stockfish.outputs.executable }}
       - name: Train Stockfish move preferences
         env:
           STOCKFISH: ${{ steps.stockfish.outputs.executable }}
-        run: bun scripts/train-policy.ts "$RUNNER_TEMP/candidate.f32" "$RUNNER_TEMP/policy-positions.json"
+        run: bun scripts/train-policy.ts "$RUNNER_TEMP/candidate.f32" "$RUNNER_TEMP/policy-positions.json" self-play/games.jsonl
       - name: Compare both models with Stockfish
         env:
           STOCKFISH: ${{ steps.stockfish.outputs.executable }}
@@ -215,6 +220,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run biome:check
+      - run: bun test scripts/pgx-chess.test.ts scripts/mctx-policy.test.ts
       - run: bun run check
       - run: bun run evaluate
       - run: bun run build
