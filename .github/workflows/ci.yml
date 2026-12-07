@@ -116,6 +116,13 @@ jobs:
             fi
           done
           echo "Collected $collected self-play batches."
+      - name: Export LCZero supervised games
+        run: bun scripts/export-lc0-pgn.ts "$RUNNER_TEMP/lc0-training.pgn" data/games.jsonl self-play/games.jsonl
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lc0-supervised-pgn-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lc0-training.pgn
+          if-no-files-found: error
       - uses: ./.github/actions/setup-stockfish
         id: stockfish
       - run: |
