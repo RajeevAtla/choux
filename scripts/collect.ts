@@ -1,7 +1,13 @@
 import { submissionTitle } from '../src/submission';
 import { datasetPath, parseSubmission, readGames } from './dataset';
 
-type Issue = { title: string; body: string | null; pull_request?: unknown };
+type Issue = {
+  number: number;
+  state: string;
+  title: string;
+  body: string | null;
+  pull_request?: unknown;
+};
 const maxNewGames = 100;
 const token = Bun.env.GITHUB_TOKEN;
 const repo = Bun.env.GITHUB_REPOSITORY;
@@ -11,12 +17,14 @@ if (!token || !repo)
 const dataset = await readGames();
 const seen = new Set(dataset.map(({ moves }) => moves.join(' ')));
 let added = 0;
+const processedIssueNumbers = new Set<number>();
 
 function addSubmission(issue: Issue) {
   if (issue.pull_request || issue.title !== submissionTitle || !issue.body)
     return;
   const game = parseSubmission(issue.body);
   if (!game) return;
+  if (issue.state === 'open') processedIssueNumbers.add(issue.number);
   const key = game.moves.join(' ');
   if (seen.has(key)) return;
   seen.add(key);
@@ -56,6 +64,11 @@ if (added)
   await Bun.write(
     datasetPath,
     `${dataset.map((game) => JSON.stringify(game)).join('\n')}\n`,
+  );
+if (Bun.env.PROCESSED_ISSUES_PATH)
+  await Bun.write(
+    Bun.env.PROCESSED_ISSUES_PATH,
+    `${JSON.stringify([...processedIssueNumbers])}\n`,
   );
 console.log(
   `Accepted ${added} new games. The dataset contains ${dataset.length} games.`,

@@ -66,7 +66,7 @@ jobs:
     permissions:
       actions: read
       contents: write
-      issues: read
+      issues: write
     outputs:
       revision: ${{ steps.persist.outputs.revision }}
     steps:
@@ -78,6 +78,7 @@ jobs:
       - run: bun run collect
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          PROCESSED_ISSUES_PATH: ${{ runner.temp }}/processed-issues.json
       - name: Collect recent self-play batches
         env:
           GH_TOKEN: ${{ github.token }}
@@ -192,6 +193,19 @@ jobs:
             git push origin HEAD:main
           fi
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Close processed training issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! -s "$RUNNER_TEMP/processed-issues.json" ]]; then
+            echo "No processed issue list was written."
+            exit 1
+          fi
+          while IFS= read -r issue_number; do
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$issue_number" \
+              -f state=closed >/dev/null
+            echo "Closed processed training issue #$issue_number."
+          done < <(jq -r '.[]' "$RUNNER_TEMP/processed-issues.json")
       - uses: actions/upload-artifact@v7
         with:
           name: choux-checkpoint
