@@ -24,7 +24,11 @@ UCI moves after the checkpoint recreate the position and its history. The comman
 
 Use [Lc0 v0.32.1](https://github.com/LeelaChessZero/lc0/releases/tag/v0.32.1) and the [T1-256x10-distilled-swa-2432500 checkpoint](https://storage.lczero.org/files/networks-contrib/t1-256x10-distilled-swa-2432500.pb.gz). The compressed checkpoint SHA-256 is `bc27a6cae8ad36f2b9a80a6ad9dabb0d6fda25b1e7f481a79bc359e14f563406`.
 
-Convert the checkpoint with the native executable, then run inference or generate one transformer self-play game:
+The browser can load this network from **Engine → Lc0 transformer**. The Pages build compiles the pinned v0.32.1 converter, verifies the public checkpoint hash, exports ONNX, and stores a gzip-compressed copy in the Pages artifact. The browser downloads the compressed network, currently about 60 MB, and expands it locally in a worker; no position or move is sent to a server. Its expanded ONNX graph is about 80 MB.
+
+Browser play combines the transformer with an 8-simulation PUCT search. It is playable without a native engine or API server, but the tree selection, batching, and pruning do not yet match native Lc0. The native reference runner remains available for comparisons.
+
+To convert the checkpoint locally, then run inference or generate one transformer self-play game:
 
 ```sh
 lc0 leela2onnx --input=self-play/lc0/t1-256x10.pb.gz --output=self-play/lc0/t1.onnx

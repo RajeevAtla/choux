@@ -223,6 +223,34 @@ jobs:
       - run: bun test scripts/pgx-chess.test.ts scripts/mctx-policy.test.ts experiments/lc0
       - run: bun run check
       - run: bun run evaluate
+      - name: Restore browser Lc0 transformer
+        id: lc0-model-cache
+        uses: actions/cache@v4
+        with:
+          path: public/lc0/t1.onnx.gz
+          key: lc0-browser-t1-v0.32.1-bc27a6cae8ad36f2
+      - name: Build the pinned Lc0 ONNX converter
+        if: steps.lc0-model-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes meson ninja-build zlib1g-dev
+          curl --fail --location --retry 3 \
+            https://github.com/LeelaChessZero/lc0/archive/refs/tags/v0.32.1.tar.gz \
+            --output "$RUNNER_TEMP/lc0-v0.32.1.tar.gz"
+          mkdir -p "$RUNNER_TEMP/lc0-source" public/lc0
+          tar -xzf "$RUNNER_TEMP/lc0-v0.32.1.tar.gz" \
+            --directory "$RUNNER_TEMP/lc0-source" --strip-components=1
+          cd "$RUNNER_TEMP/lc0-source"
+          ./build.sh -Dgtest=false
+          curl --fail --location --retry 3 --silent --show-error \
+            https://storage.lczero.org/files/networks-contrib/t1-256x10-distilled-swa-2432500.pb.gz \
+            --output "$RUNNER_TEMP/t1-256x10.pb.gz"
+          printf 'bc27a6cae8ad36f2b9a80a6ad9dabb0d6fda25b1e7f481a79bc359e14f563406  %s\n' \
+            "$RUNNER_TEMP/t1-256x10.pb.gz" | sha256sum --check --status
+          build/release/lc0 leela2onnx \
+            --input="$RUNNER_TEMP/t1-256x10.pb.gz" \
+            --output="$GITHUB_WORKSPACE/public/lc0/t1.onnx"
+          gzip --best --no-name public/lc0/t1.onnx
       - run: bun run build
       - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v4
