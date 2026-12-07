@@ -10,6 +10,9 @@ export type Example = {
 };
 export type TrainingGame = {
   moves: string[];
+  result?: 'w' | 'b' | 'draw' | null;
+  search?: string;
+  valueTargets?: Record<number, number>;
   stockfishValues?: Record<number, number>;
 };
 
@@ -66,18 +69,41 @@ export function fromGames(
   stockfishLabels?: ReadonlyMap<string, number>,
 ) {
   const samples: Example[] = [];
-  for (const { moves, stockfishValues } of games) {
+  for (const {
+    moves,
+    result,
+    search,
+    valueTargets,
+    stockfishValues,
+  } of games) {
     const game = new Chess();
     for (const [ply, move] of moves.entries()) {
+      const key = positionKey(game.fen());
+      const useEveryPly =
+        search === 'mctx-js-v1' || search === 'leela-transformer-puct-v1';
+      const outcome =
+        valueTargets?.[ply] ??
+        (result
+          ? result === 'draw'
+            ? 0
+            : (ply % 2 === 0 ? 'w' : 'b') === result
+              ? 1
+              : -1
+          : undefined);
+      const stockfishValue =
+        stockfishLabels?.get(key) ?? stockfishValues?.[ply];
+      const value = stockfishValue ?? outcome;
       if (
-        sampledPly(ply, moves.length) &&
-        !excluded?.has(positionKey(game.fen()))
+        (useEveryPly || sampledPly(ply, moves.length)) &&
+        !excluded?.has(key) &&
+        (value !== undefined || !useEveryPly)
       ) {
-        const value =
-          stockfishLabels?.get(positionKey(game.fen())) ??
-          stockfishValues?.[ply];
         samples.push(
-          sample(game, value ?? teach(game).value, value !== undefined),
+          sample(
+            game,
+            value ?? teach(game).value,
+            stockfishValue !== undefined,
+          ),
         );
       }
       playCoordinate(game, move);
