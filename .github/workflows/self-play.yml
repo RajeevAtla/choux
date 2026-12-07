@@ -9,12 +9,20 @@ on:
         description: Number of Choux versus Choux games using experimental mctx search
         type: number
         default: 16
+      benchmark_scale:
+        description: Compare training on 16, 64, 128, and 256 mctx games
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   generate:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.benchmark_scale && '[0,1,2,3,4,5,6,7]' || '[0,1,2,3,4]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -24,14 +32,103 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - uses: ./.github/actions/setup-stockfish
+        if: ${{ !inputs.benchmark_scale && matrix.shard == 4 }}
         id: stockfish
-      - run: bun run self-play self-play/games.jsonl public/model.f32 32 96 "$GITHUB_RUN_ID" 4 "$MCTX_GAMES"
+      - run: |
+          set -euo pipefail
+          if [[ "$SCALE" == true ]]; then
+            games=32 mctx=32 stockfish=0 seed="scale-$SHARD"
+          elif [[ "$SHARD" == 4 ]]; then
+            games=4 mctx=0 stockfish=4 seed="$GITHUB_RUN_ID-$SHARD"
+          else
+            if (( MCTX_GAMES < 0 || MCTX_GAMES > 28 )); then
+              echo "::error::mctx_games must be between 0 and 28"
+              exit 1
+            fi
+            games=7 stockfish=0 seed="$GITHUB_RUN_ID-$SHARD"
+            mctx=$(( (MCTX_GAMES + 3 - SHARD) / 4 ))
+          fi
+          time bun run self-play self-play/games.jsonl public/model.f32 "$games" 96 "$seed" "$stockfish" "$mctx"
         env:
           STOCKFISH: ${{ steps.stockfish.outputs.executable }}
-          MCTX_GAMES: ${{ github.event_name == 'schedule' && 16 || inputs.mctx_games || 0 }}
+          SHARD: ${{ matrix.shard }}
+          SCALE: ${{ inputs.benchmark_scale }}
+          MCTX_GAMES: ${{ github.event_name == 'schedule' && '16' || format('{0}', inputs.mctx_games) }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: self-play-shard-${{ matrix.shard }}
+          path: self-play/games.jsonl
+          if-no-files-found: error
+          overwrite: true
+
+  merge:
+    if: ${{ !inputs.benchmark_scale }}
+    needs: generate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: self-play-shard-*
+          path: shards
+      - run: cat shards/self-play-shard-*/games.jsonl > games.jsonl
       - uses: actions/upload-artifact@v7
         with:
           name: choux-self-play
-          path: self-play/games.jsonl
+          path: games.jsonl
           if-no-files-found: error
+          overwrite: true
+
+  benchmark:
+    if: inputs.benchmark_scale
+    needs: generate
+    strategy:
+      fail-fast: false
+      matrix:
+        games: [16, 64, 128, 256]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-stockfish
+        id: stockfish
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: self-play-shard-*
+          path: shards
+      - name: Train and measure candidate
+        env:
+          GAMES: ${{ matrix.games }}
+          STOCKFISH: ${{ steps.stockfish.outputs.executable }}
+          CHOUX_TRAINING_REPORT: reports/training.json
+          CHOUX_POLICY_POSITIONS: policy-positions.json
+          CHOUX_TRAINING_STOCKFISH: "1"
+          CHOUX_WARM_START: "1"
+        run: |
+          set -euo pipefail
+          mkdir reports
+          cat shards/self-play-shard-*/games.jsonl | sed -n "1,${GAMES}p" > batch.jsonl
+          test "$(wc -l < batch.jsonl)" -eq "$GAMES"
+          start=$SECONDS
+          bun run train candidate.f32 data/games.jsonl public/model.f32 batch.jsonl
+          value_seconds=$((SECONDS - start))
+          start=$SECONDS
+          bun scripts/train-policy.ts candidate.f32 policy-positions.json batch.jsonl
+          policy_seconds=$((SECONDS - start))
+          start=$SECONDS
+          bun run benchmark:strength candidate.f32 public/model.f32 reports/stockfish.json
+          benchmark_seconds=$((SECONDS - start))
+          jq -n --argjson games "$GAMES" --argjson value "$value_seconds" \
+            --argjson policy "$policy_seconds" --argjson benchmark "$benchmark_seconds" \
+            '{games: $games, valueSeconds: $value, policySeconds: $policy, benchmarkSeconds: $benchmark}' \
+            | tee reports/timing.json
+          jq -s '.[0] + {training: .[1], stockfish: {candidate: .[2].candidate, incumbent: .[2].incumbent}}' \
+            reports/timing.json reports/training.json reports/stockfish.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scale-report-${{ matrix.games }}
+          path: reports/
           overwrite: true
