@@ -7,14 +7,12 @@ import {
 } from './classical-encoder';
 import { transformerLeela } from './transformer';
 
-export async function loadTransformerEvaluator(path: string) {
-  const file = Bun.file(path);
-  if (!(await file.exists()))
-    throw new Error(`Missing Leela transformer ONNX export at ${path}.`);
-  const hash = new Bun.CryptoHasher('sha256')
-    .update(await file.bytes())
-    .digest('hex');
-  const network = await transformerLeela(path);
+export async function loadTransformerEvaluator(data: Uint8Array<ArrayBuffer>) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  const hash = Array.from(digest, (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+  const network = await transformerLeela(data);
   async function evaluate(game: Chess) {
     const output = await network.evaluate(encodeClassicalLeela(game));
     if (
@@ -40,5 +38,5 @@ export async function loadTransformerEvaluator(path: string) {
       priors: new Map(weights.map(([move, weight]) => [move, weight / total])),
     };
   }
-  return { hash, evaluate };
+  return { hash, evaluate, dispose: network.dispose };
 }

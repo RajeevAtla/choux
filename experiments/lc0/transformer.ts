@@ -8,13 +8,11 @@ function reference(value: GraphValue) {
   return Array.isArray(value) ? value : value.ref;
 }
 
-export async function transformerLeela(path: string) {
+export async function transformerLeela(data: Uint8Array<ArrayBuffer>) {
   if (!(await init('wasm')).includes('wasm'))
     throw new Error('Wasm initialization failed.');
   defaultDevice('wasm');
-  const { nodes, tensors, inputs, outputs } = readOnnx(
-    await Bun.file(path).bytes(),
-  );
+  const { nodes, tensors, inputs, outputs } = readOnnx(data);
   if (
     inputs.length !== 1 ||
     inputs[0] !== '/input/planes' ||

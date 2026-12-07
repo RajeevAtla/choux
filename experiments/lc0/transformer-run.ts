@@ -9,7 +9,7 @@ if (!weights)
   );
 const game = new Chess();
 replay(game, moves);
-const model = await loadTransformerEvaluator(weights);
+const model = await loadTransformerEvaluator(await Bun.file(weights).bytes());
 const start = performance.now();
 const prediction = await model.evaluate(game);
 const coldMs = performance.now() - start;
@@ -34,4 +34,5 @@ console.log(
     2,
   ),
 );
+model.dispose();
 process.exit(0);

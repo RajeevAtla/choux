@@ -69,7 +69,9 @@ const openingOffset = seedHash.readUInt32LE(4) % trainingOpenings.length;
 const evaluate = await evaluator(checkpoint);
 const leela = leelaGames
   ? await loadTransformerEvaluator(
-      Bun.env.CHOUX_LEELA_ONNX ?? 'self-play/lc0/t1.onnx',
+      await Bun.file(
+        Bun.env.CHOUX_LEELA_ONNX ?? 'self-play/lc0/t1.onnx',
+      ).bytes(),
     )
   : undefined;
 const records = [];
@@ -176,6 +178,7 @@ try {
   }
 } finally {
   stockfish?.close();
+  leela?.dispose();
 }
 
 await Bun.write(

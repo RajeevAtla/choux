@@ -4,3 +4,5 @@ dist/
 /public/benchmark-weights.f32
 /self-play/
 /experiments/mctx/__pycache__/
+
+/public/lc0/

@@ -66,6 +66,7 @@ export async function searchLeela(
   game: Chess,
   evaluate: Evaluate,
   simulations: number,
+  progress?: (completed: number, total: number) => void,
 ) {
   if (!Number.isSafeInteger(simulations) || simulations < 1)
     throw new Error('Expected a positive Leela simulation count.');
@@ -90,6 +91,7 @@ export async function searchLeela(
         path[index].visits++;
         path[index].total += value;
       }
+      progress?.(simulation + 1, simulations);
     } finally {
       for (const _edge of path) game.undo();
     }
