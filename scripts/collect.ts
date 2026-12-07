@@ -23,8 +23,7 @@ function addSubmission(issue: Issue) {
   const hasSubmissionTitle =
     issue.title === submissionTitle ||
     issue.title.startsWith(`${submissionTitle} (`);
-  if (issue.pull_request || !hasSubmissionTitle || !issue.body)
-    return;
+  if (issue.pull_request || !hasSubmissionTitle || !issue.body) return;
   const game = parseSubmission(issue.body);
   if (!game) return;
   if (issue.state === 'open') processedIssueNumbers.add(issue.number);
