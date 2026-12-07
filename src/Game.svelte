@@ -3,7 +3,11 @@ import { Chess, type Color, type Move, type Square } from 'chess.js';
 import { onMount } from 'svelte';
 import Board from './Board.svelte';
 import EngineTools from './EngineTools.svelte';
-import type { EngineRequest, EngineResponse } from './engineMessages';
+import type {
+  BrowserEngine,
+  EngineRequest,
+  EngineResponse,
+} from './engineMessages';
 import MoveHistory from './MoveHistory.svelte';
 import NewGame from './NewGame.svelte';
 import { coordinate, playCoordinate, replay, result } from './position';
@@ -13,12 +17,14 @@ import ThemePicker from './ThemePicker.svelte';
 let game = new Chess();
 let worker: Worker;
 let id = 0;
-const checkpoint = new URL(
-  `${import.meta.env.BASE_URL}model.f32`,
-  location.href,
-).href;
+const checkpoint = (engine: BrowserEngine) =>
+  new URL(
+    `${import.meta.env.BASE_URL}${engine === 'lc0' ? 'lc0/t1.onnx.gz' : 'model.f32'}`,
+    location.href,
+  ).href;
 const search = new URLSearchParams(location.search).get('search');
 let side = $state<Color>('w');
+let engine = $state<BrowserEngine>('choux');
 let pieces = $state(game.board().flat());
 let moves = $state<string[]>([]);
 let notation = $state<string[]>([]);
@@ -63,7 +69,8 @@ function updateTurn() {
     status = 'Choux is thinking…';
     send({
       type: 'move',
-      checkpoint,
+      checkpoint: checkpoint(engine),
+      engine,
       id: ++id,
       moves: [...moves],
       search:
@@ -76,7 +83,7 @@ const saveKey = 'choux-game-v1';
 
 function saveGame() {
   try {
-    localStorage.setItem(saveKey, JSON.stringify({ side, moves }));
+    localStorage.setItem(saveKey, JSON.stringify({ side, engine, moves }));
   } catch {
     // Play remains available when browser storage is unavailable.
   }
@@ -118,12 +125,14 @@ function start(
   nextSide: Color,
   previous = new Chess(),
   previousMoves: string[] = [],
+  nextEngine: BrowserEngine = engine,
 ) {
   worker?.terminate();
   worker = new Worker(new URL('./engine.worker.ts', import.meta.url), {
     type: 'module',
   });
   side = nextSide;
+  engine = nextEngine;
   game = previous;
   pieces = game.board().flat();
   moves = previousMoves;
@@ -141,6 +150,7 @@ function start(
   worker.onmessage = ({ data }: MessageEvent<EngineResponse>) => {
     if (current !== worker || data.id !== id) return;
     if (data.type === 'error') status = data.message;
+    else if (data.type === 'progress') status = data.message;
     else if (data.type === 'ready') {
       model = data.model;
       updateTurn();
@@ -152,25 +162,39 @@ function start(
     if (current === worker)
       status = 'The engine could not start. Try a new game.';
   };
-  send({ type: 'load', checkpoint, id: ++id });
+  send({ type: 'load', checkpoint: checkpoint(engine), engine, id: ++id });
+}
+
+function setEngine(next: BrowserEngine) {
+  if (next !== engine) start(side, game, moves, next);
 }
 
 onMount(() => {
-  let saved: { side: Color; game: Chess; moves: string[] } | undefined;
+  let saved:
+    | { side: Color; engine: BrowserEngine; game: Chess; moves: string[] }
+    | undefined;
   try {
     const value = JSON.parse(localStorage.getItem(saveKey) ?? 'null');
     if (
       (value?.side === 'w' || value?.side === 'b') &&
+      (value?.engine === undefined ||
+        value?.engine === 'choux' ||
+        value?.engine === 'lc0') &&
       Array.isArray(value.moves)
     ) {
       const restored = new Chess();
       replay(restored, value.moves);
-      saved = { side: value.side, game: restored, moves: value.moves };
+      saved = {
+        side: value.side,
+        engine: value.engine === 'lc0' ? 'lc0' : 'choux',
+        game: restored,
+        moves: value.moves,
+      };
     }
   } catch {
     // Discard an unreadable or illegal saved game.
   }
-  if (saved) start(saved.side, saved.game, saved.moves);
+  if (saved) start(saved.side, saved.game, saved.moves, saved.engine);
   else start('w');
   return () => worker.terminate();
 });
@@ -179,7 +203,20 @@ onMount(() => {
 <main class="game">
   <header>
     <h1>Choux</h1>
-    <ThemePicker />
+    <div class="header-tools">
+      <label class="engine-choice">
+        Engine
+        <select
+          value={engine}
+          onchange={(event) =>
+            setEngine(event.currentTarget.value as BrowserEngine)}
+        >
+          <option value="choux">Choux</option>
+          <option value="lc0">Lc0 transformer</option>
+        </select>
+      </label>
+      <ThemePicker />
+    </div>
   </header>
   <div
     class="game-status"
@@ -260,6 +297,9 @@ onMount(() => {
       <summary>Engine &amp; model</summary>
       <EngineTools checkpoint={model} active={engineOpen} />
     </details>
-    <span class="note">Local engine · Wasm</span>
+    <span class="note"
+      >Local engine · Wasm ·
+      {engine === 'lc0' ? 'Lc0 transformer' : 'Choux'}</span
+    >
   </div>
 </main>

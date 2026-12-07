@@ -77,6 +77,34 @@
   font: inherit;
 }
 
+.engine-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.75rem;
+  color: var(--muted);
+}
+
+.engine-choice select {
+  appearance: none;
+  border: 1px solid var(--rule);
+  border-radius: 0.25rem;
+  min-height: 2.5rem;
+  padding: 0.35rem 1.7rem 0.35rem 0.55rem;
+  color: var(--ink);
+  background:
+    linear-gradient(45deg, transparent 50%, var(--accent) 50%)
+    calc(100% - 0.8rem) 54% / 0.3rem 0.3rem no-repeat,
+    linear-gradient(135deg, var(--accent) 50%, transparent 50%)
+    calc(100% - 0.5rem) 54% / 0.3rem 0.3rem no-repeat;
+  font: inherit;
+}
+
+.engine-choice select:focus-visible {
+  outline: 0.15rem solid var(--focus);
+  outline-offset: 0.15rem;
+}
+
 .theme-picker select:focus-visible {
   outline: 0.15rem solid var(--focus);
   outline-offset: 0.15rem;
