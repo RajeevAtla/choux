@@ -305,6 +305,6 @@ jobs:
           fi
       - id: deploy
         if: steps.current.outputs.deploy == 'true'
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5.0.1
         with:
           artifact_name: ${{ needs.check.outputs.pages_artifact }}
