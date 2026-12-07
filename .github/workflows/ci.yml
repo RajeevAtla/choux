@@ -250,7 +250,7 @@ jobs:
           build/release/lc0 leela2onnx \
             --input="$RUNNER_TEMP/t1-256x10.pb.gz" \
             --output="$GITHUB_WORKSPACE/public/lc0/t1.onnx"
-          gzip --best --no-name public/lc0/t1.onnx
+          gzip --best --no-name "$GITHUB_WORKSPACE/public/lc0/t1.onnx"
       - run: bun run build
       - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v4
