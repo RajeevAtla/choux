@@ -20,7 +20,10 @@ let added = 0;
 const processedIssueNumbers = new Set<number>();
 
 function addSubmission(issue: Issue) {
-  if (issue.pull_request || issue.title !== submissionTitle || !issue.body)
+  const hasSubmissionTitle =
+    issue.title === submissionTitle ||
+    issue.title.startsWith(`${submissionTitle} (`);
+  if (issue.pull_request || !hasSubmissionTitle || !issue.body)
     return;
   const game = parseSubmission(issue.body);
   if (!game) return;

@@ -34,7 +34,10 @@ permissions:
 
 jobs:
   validate-submission:
-    if: github.event_name == 'issues' && github.event.issue.title == 'Choux training game'
+    if: >-
+      github.event_name == 'issues' &&
+      (github.event.issue.title == 'Choux training game' ||
+      startsWith(github.event.issue.title, 'Choux training game ('))
     runs-on: ubuntu-latest
     outputs:
       valid: ${{ steps.validate.outputs.valid }}
