@@ -13,21 +13,59 @@ on:
         description: Compare training on 16, 64, 128, and 256 mctx games
         type: boolean
         default: false
+      sweep_games:
+        description: Sweep ceiling for this stage (0 runs the original benchmark)
+        type: number
+        default: 0
+      sweep_revision:
+        description: Pinned training revision for sweep continuation
+        type: string
 
 permissions:
   contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      sizes: ${{ steps.plan.outputs.sizes }}
+    steps:
+      - id: plan
+        env:
+          SCALE: ${{ inputs.benchmark_scale }}
+          CEILING: ${{ inputs.sweep_games || 0 }}
+        run: |
+          set -euo pipefail
+          if [[ "$SCALE" != true ]]; then
+            echo 'shards=[0,1,2,3,4]' >> "$GITHUB_OUTPUT"
+          elif (( CEILING == 0 )); then
+            echo 'shards=[0,1,2,3,4,5,6,7]' >> "$GITHUB_OUTPUT"
+            echo 'sizes=[16,64,128,256]' >> "$GITHUB_OUTPUT"
+          else
+            (( CEILING >= 512 && CEILING % 64 == 0 ))
+            shards=$(( CEILING / 64 ))
+            if (( shards > 256 )); then shards=256; fi
+            echo "shards=$(jq -cn --argjson n "$shards" '[range($n)]')" >> "$GITHUB_OUTPUT"
+            if (( CEILING == 512 )); then
+              echo 'sizes=[8,16,32,64,96,128,192,256,384,512]' >> "$GITHUB_OUTPUT"
+            else
+              echo "sizes=[$(( CEILING * 3 / 4 )),$CEILING]" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
   generate:
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.benchmark_scale && '[0,1,2,3,4,5,6,7]' || '[0,1,2,3,4]') }}
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ inputs.sweep_games > 0 && 350 || 15 }}
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.sweep_revision || github.sha }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
@@ -36,7 +74,14 @@ jobs:
         id: stockfish
       - run: |
           set -euo pipefail
-          if [[ "$SCALE" == true ]]; then
+          if (( CEILING > 0 )); then
+            mkdir -p chunks
+            for (( chunk=SHARD; chunk<CEILING/64; chunk+=SHARDS )); do
+              printf -v path 'chunks/%09d.jsonl' "$chunk"
+              time bun run self-play "$path" public/model.f32 64 96 "42-sweep-$chunk" 0 64
+            done
+            exit 0
+          elif [[ "$SCALE" == true ]]; then
             games=32 mctx=32 stockfish=0 seed="42-scale-$SHARD"
           elif [[ "$SHARD" == 4 ]]; then
             games=4 mctx=0 stockfish=4 seed="42-$GITHUB_RUN_ID-$SHARD"
@@ -53,11 +98,13 @@ jobs:
           STOCKFISH: ${{ steps.stockfish.outputs.executable }}
           SHARD: ${{ matrix.shard }}
           SCALE: ${{ inputs.benchmark_scale }}
+          CEILING: ${{ inputs.sweep_games || 0 }}
+          SHARDS: ${{ strategy.job-total }}
           MCTX_GAMES: ${{ github.event_name == 'schedule' && '16' || format('{0}', inputs.mctx_games) }}
       - uses: actions/upload-artifact@v7
         with:
           name: self-play-shard-${{ matrix.shard }}
-          path: self-play/games.jsonl
+          path: ${{ inputs.sweep_games > 0 && 'chunks/*.jsonl' || 'self-play/games.jsonl' }}
           if-no-files-found: error
           overwrite: true
 
@@ -80,16 +127,17 @@ jobs:
 
   benchmark:
     if: inputs.benchmark_scale
-    needs: generate
+    needs: [plan, generate]
     strategy:
       fail-fast: false
       matrix:
-        games: [16, 64, 128, 256]
+        games: ${{ fromJSON(needs.plan.outputs.sizes || '[]') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.sweep_revision || github.sha }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
@@ -110,7 +158,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir reports
-          cat shards/self-play-shard-*/games.jsonl | sed -n "1,${GAMES}p" > batch.jsonl
+          if [[ -f shards/self-play-shard-0/games.jsonl ]]; then
+            cat shards/self-play-shard-*/games.jsonl
+          else
+            find shards -name '*.jsonl' | sort -t / -k 3,3 | xargs cat
+          fi | sed -n "1,${GAMES}p" > batch.jsonl
           test "$(wc -l < batch.jsonl)" -eq "$GAMES"
           start=$SECONDS
           bun run train candidate.f32 data/games.jsonl public/model.f32 batch.jsonl
@@ -132,3 +184,38 @@ jobs:
           name: scale-report-${{ matrix.games }}
           path: reports/
           overwrite: true
+
+  continue-sweep:
+    if: inputs.benchmark_scale && inputs.sweep_games > 0
+    needs: benchmark
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: scale-report-*
+          path: results
+      - name: Report throughput and advance the sweep
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CEILING: ${{ inputs.sweep_games }}
+          REVISION: ${{ inputs.sweep_revision || github.sha }}
+        run: |
+          set -euo pipefail
+          {
+            echo '| Games | Positions | Training seconds | Positions/sec | MAE | Stockfish loss |'
+            echo '|---:|---:|---:|---:|---:|---:|'
+            for dir in results/scale-report-*; do
+              jq -sr '.[0] as $t | .[1] as $m | .[2] as $s |
+                ($t.valueSeconds + $t.policySeconds) as $seconds |
+                "| \($t.games) | \($m.selfPlayPositions) | \($seconds) | \(($m.selfPlayPositions / ($seconds | if . == 0 then 1 else . end)) * 100 | round / 100) | \($m.candidateMae) | \($s.candidate.meanLoss) |"' \
+                "$dir/timing.json" "$dir/training.json" "$dir/stockfish.json"
+            done | sort -t '|' -k 2,2n
+          } >> "$GITHUB_STEP_SUMMARY"
+          if jq -se 'any(.[]; .valueSeconds + .policySeconds > 3600)' results/*/timing.json; then
+            echo 'A training run exceeded one hour. Sweep complete.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh workflow run self-play.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+              -f benchmark_scale=true -f sweep_games="$(( CEILING * 2 ))" -f sweep_revision="$REVISION"
+          fi
