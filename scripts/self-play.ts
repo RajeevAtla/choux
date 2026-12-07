@@ -1,6 +1,6 @@
 import { Chess, type Color, type Move } from 'chess.js';
-import { loadLeelaEvaluator } from '../experiments/lc0/evaluator';
 import { searchLeela } from '../experiments/lc0/search';
+import { loadTransformerEvaluator } from '../experiments/lc0/transformer-evaluator';
 import { chooseMove, evaluator } from '../src/engine';
 import { searchMctx } from '../src/mctx-search';
 import { coordinate, playCoordinate, result } from '../src/position';
@@ -68,8 +68,8 @@ const rng = random(seedHash.readUInt32LE(0));
 const openingOffset = seedHash.readUInt32LE(4) % trainingOpenings.length;
 const evaluate = await evaluator(checkpoint);
 const leela = leelaGames
-  ? await loadLeelaEvaluator(
-      Bun.env.CHOUX_LEELA_WEIGHTS ?? 'self-play/lc0/kbb1-64x6-260000.txt.gz',
+  ? await loadTransformerEvaluator(
+      Bun.env.CHOUX_LEELA_ONNX ?? 'self-play/lc0/t1.onnx',
     )
   : undefined;
 const records = [];
@@ -161,7 +161,7 @@ try {
       moves,
       result: result(game) ?? null,
       ...((useMctx || useLeela) && {
-        search: useLeela ? 'leela-puct-v1' : 'mctx-js-v1',
+        search: useLeela ? 'leela-transformer-puct-v1' : 'mctx-js-v1',
         policyTargets: Object.fromEntries(
           [...policyTargets].filter(([ply]) => sampledPly(ply, moves.length)),
         ),

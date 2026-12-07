@@ -23,7 +23,8 @@ export async function searchPolicyExamples(path: string) {
   const examples: { features: number[]; weight: number }[][] = [];
   for (const game of await readGames<SearchGame>(path)) {
     if (
-      (game.search !== 'mctx-js-v1' && game.search !== 'leela-puct-v1') ||
+      (game.search !== 'mctx-js-v1' &&
+        game.search !== 'leela-transformer-puct-v1') ||
       !game.policyTargets
     )
       continue;
