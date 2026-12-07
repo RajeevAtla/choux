@@ -246,7 +246,7 @@ jobs:
       - run: bun run evaluate
       - name: Restore browser Lc0 transformer
         id: lc0-model-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: public/lc0/t1.onnx.gz
           key: lc0-browser-t1-v0.32.1-bc27a6cae8ad36f2
@@ -274,7 +274,7 @@ jobs:
           gzip --best --no-name "$GITHUB_WORKSPACE/public/lc0/t1.onnx"
       - run: bun run build
       - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@v5.0.0
         with:
           name: ${{ steps.source.outputs.pages_artifact }}
           path: dist
