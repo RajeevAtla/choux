@@ -44,6 +44,7 @@ async function search(
   evaluate: Evaluate,
   budgetMs: number,
   includePolicy: boolean,
+  useVisits: boolean,
 ) {
   const immediate = (move: Move) => ({
     move,
@@ -116,8 +117,18 @@ async function search(
 
   const policy: { action: number; probability: number }[] = [];
   if (includePolicy) {
+    const probabilities = useVisits
+      ? (() => {
+          const total = allActions.reduce((sum, edge) => sum + edge.visits, 0);
+          return total
+            ? allActions.map((edge) => edge.visits / total)
+            : undefined;
+        })()
+      : undefined;
     rootPolicy ??= (await evaluateMctxPolicy(allActions, value)).probabilities;
-    for (const [index, probability] of rootPolicy.entries()) {
+    for (const [index, probability] of (
+      probabilities ?? rootPolicy
+    ).entries()) {
       if (probability > 0)
         policy.push({ action: pgxAction(allActions[index].move), probability });
     }
@@ -129,8 +140,9 @@ export function searchMctx(
   game: Chess,
   evaluate: Evaluate,
   budgetMs = moveBudgetMs,
+  useVisits = false,
 ) {
-  return search(game, evaluate, budgetMs, true);
+  return search(game, evaluate, budgetMs, true, useVisits);
 }
 
 export async function chooseMoveMctx(
@@ -138,5 +150,5 @@ export async function chooseMoveMctx(
   evaluate: Evaluate,
   budgetMs = moveBudgetMs,
 ) {
-  return (await search(game, evaluate, budgetMs, false))?.move;
+  return (await search(game, evaluate, budgetMs, false, false))?.move;
 }

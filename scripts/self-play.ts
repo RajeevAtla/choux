@@ -1,8 +1,10 @@
 import { Chess, type Color, type Move } from 'chess.js';
+import { classicalLeelaAction } from '../experiments/lc0/classical-encoder';
 import { searchLeela } from '../experiments/lc0/search';
 import { loadTransformerEvaluator } from '../experiments/lc0/transformer-evaluator';
 import { chooseMove, evaluator } from '../src/engine';
 import { searchMctx } from '../src/mctx-search';
+import { pgxObservation } from '../src/pgx-chess';
 import { coordinate, playCoordinate, result } from '../src/position';
 import { maxGamePlies } from '../src/submission';
 import { random, sampledPly } from './examples';
@@ -26,6 +28,7 @@ const mctxGames = Number(mctxCount);
 const leelaGames = Number(leelaCount);
 const leelaSimulations = 4;
 const openingPlies = 6;
+const explorationPlies = 30;
 const stockfishNodes = 4_000;
 const trainingOpenings = [
   'e4 e5 Nf3 Nc6 Bc4 Nf6',
@@ -33,6 +36,40 @@ const trainingOpenings = [
   'd4 d5 Bf4 Nf6 e3 c5',
   'e4 c5 c3 Nf6 e5 Nd5',
 ];
+
+function sampleSearchMove(
+  game: Chess,
+  policy: { action: number; probability: number }[],
+  rng: () => number,
+  ply: number,
+) {
+  const legal = pgxObservation(game).legal;
+  const temperature = ply < explorationPlies ? 1 : 0;
+  const candidates = policy.flatMap(({ action, probability }) => {
+    const move = legal.get(action);
+    return move && probability > 0
+      ? [{ move, probability, weight: temperature ? probability : 0 }]
+      : [];
+  });
+  if (!temperature && candidates.length) {
+    return game.move(
+      candidates.reduce((best, candidate) =>
+        candidate.probability > best.probability ? candidate : best,
+      ).move,
+    );
+  }
+  const total = candidates.reduce(
+    (sum, candidate) => sum + candidate.weight,
+    0,
+  );
+  if (!total) return game.move(game.moves({ verbose: true })[0]);
+  let threshold = rng() * total;
+  for (const candidate of candidates) {
+    threshold -= candidate.weight;
+    if (threshold <= 0) return game.move(candidate.move);
+  }
+  return game.move(candidates[candidates.length - 1].move);
+}
 if (!Number.isInteger(games) || games < 1 || games > 64) {
   throw new Error('Game count must be an integer from 1 to 64.');
 }
@@ -94,6 +131,10 @@ try {
       number,
       NonNullable<Awaited<ReturnType<typeof searchMctx>>>['policy']
     >();
+    const lc0PolicyTargets = new Map<
+      number,
+      { action: number; probability: number }[]
+    >();
     const stockfishSide: Color = index % 2 === 0 ? 'b' : 'w';
     const opening =
       trainingOpenings[
@@ -102,7 +143,7 @@ try {
     const playedScores = new Map<number, number>();
     while (moves.length < plies && !game.isGameOver()) {
       let played: Move;
-      if (moves.length < openingPlies) {
+      if (moves.length < openingPlies && !useMctx && !useLeela) {
         if (opponent) {
           played = game.move(opening[moves.length]);
         } else {
@@ -123,12 +164,24 @@ try {
       } else if (useMctx || useLeela) {
         const search = useLeela
           ? await searchLeela(game, leela.evaluate, leelaSimulations)
-          : await searchMctx(game, evaluate);
+          : await searchMctx(game, evaluate, undefined, true);
         if (!search)
           throw new Error('Tree search found no move in a live position.');
-        if (search.simulations > 0)
-          policyTargets.set(moves.length, search.policy);
-        played = game.move(search.move);
+        if (search.policy.length) {
+          const ply = moves.length;
+          policyTargets.set(ply, search.policy);
+          const legal = pgxObservation(game).legal;
+          lc0PolicyTargets.set(
+            ply,
+            search.policy.map(({ action, probability }) => {
+              const move = legal.get(action);
+              if (!move)
+                throw new Error(`Search returned illegal action ${action}.`);
+              return { action: classicalLeelaAction(move), probability };
+            }),
+          );
+        }
+        played = sampleSearchMove(game, search.policy, rng, moves.length);
       } else {
         const move = await chooseMove(game, evaluate);
         if (!move)
@@ -155,18 +208,28 @@ try {
         playCoordinate(replay, move);
       }
     }
+    const outcome = result(game) ?? null;
+    const valueTargets = Object.fromEntries(
+      [...policyTargets.keys()].flatMap((ply) => {
+        if (!outcome) return [];
+        const playerToMove = ply % 2 === 0 ? 'w' : 'b';
+        return [
+          [ply, outcome === 'draw' ? 0 : outcome === playerToMove ? 1 : -1],
+        ];
+      }),
+    );
     records.push({
-      schema: 1,
+      schema: 2,
       source: 'self-play',
       model: useLeela ? leela.hash : model,
       seed,
       moves,
-      result: result(game) ?? null,
+      result: outcome,
       ...((useMctx || useLeela) && {
         search: useLeela ? 'leela-transformer-puct-v1' : 'mctx-js-v1',
-        policyTargets: Object.fromEntries(
-          [...policyTargets].filter(([ply]) => sampledPly(ply, moves.length)),
-        ),
+        policyTargets: Object.fromEntries(policyTargets),
+        lc0PolicyTargets: Object.fromEntries(lc0PolicyTargets),
+        valueTargets,
       }),
       ...(useLeela && { searchSimulations: leelaSimulations }),
       ...(opponent && {
