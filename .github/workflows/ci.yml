@@ -138,7 +138,7 @@ jobs:
         env:
           CHOUX_TRAINING_REPORT: ${{ runner.temp }}/training-report.json
           CHOUX_TRAINING_STOCKFISH: "1"
-          CHOUX_WARM_START: ${{ inputs.warm_start && '1' || '0' }}
+          CHOUX_WARM_START: ${{ (github.event_name == 'workflow_run' || inputs.warm_start) && '1' || '0' }}
           CHOUX_POLICY_POSITIONS: ${{ runner.temp }}/policy-positions.json
           STOCKFISH: ${{ steps.stockfish.outputs.executable }}
       - name: Train Stockfish move preferences
