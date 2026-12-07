@@ -100,7 +100,7 @@ if (warmStart && !incumbentBytes)
 if (!(await init('wasm')).includes('wasm'))
   throw new Error('Wasm initialization failed.');
 defaultDevice('wasm');
-const randomize = random(48902);
+const randomize = random(42);
 const randomWeights = tensors(
   Float32Array.from({ length: WEIGHT_COUNT }, () => (randomize() - 0.5) * 0.16),
 );

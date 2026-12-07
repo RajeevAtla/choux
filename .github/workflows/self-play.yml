@@ -37,15 +37,15 @@ jobs:
       - run: |
           set -euo pipefail
           if [[ "$SCALE" == true ]]; then
-            games=32 mctx=32 stockfish=0 seed="scale-$SHARD"
+            games=32 mctx=32 stockfish=0 seed="42-scale-$SHARD"
           elif [[ "$SHARD" == 4 ]]; then
-            games=4 mctx=0 stockfish=4 seed="$GITHUB_RUN_ID-$SHARD"
+            games=4 mctx=0 stockfish=4 seed="42-$GITHUB_RUN_ID-$SHARD"
           else
             if (( MCTX_GAMES < 0 || MCTX_GAMES > 28 )); then
               echo "::error::mctx_games must be between 0 and 28"
               exit 1
             fi
-            games=7 stockfish=0 seed="$GITHUB_RUN_ID-$SHARD"
+            games=7 stockfish=0 seed="42-$GITHUB_RUN_ID-$SHARD"
             mctx=$(( (MCTX_GAMES + 3 - SHARD) / 4 ))
           fi
           time bun run self-play self-play/games.jsonl public/model.f32 "$games" 96 "$seed" "$stockfish" "$mctx"

@@ -15,7 +15,7 @@ const [
   checkpointPath = 'public/model.f32',
   gameCount = '16',
   plyLimit = '96',
-  seed = new Date().toISOString().slice(0, 10),
+  seed = '42',
   stockfishCount = '0',
   mctxCount = '0',
   leelaCount = '0',
