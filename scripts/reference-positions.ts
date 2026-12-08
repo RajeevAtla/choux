@@ -1,4 +1,16 @@
+import { readFileSync } from 'node:fs';
 import { Chess } from 'chess.js';
+
+const extraPositions = readFileSync(
+  new URL('./reference-positions-extra.tsv', import.meta.url),
+  'utf8',
+)
+  .trim()
+  .split(/\r?\n/)
+  .map((line) => {
+    const [name, fen] = line.split('\t');
+    return { name, fen };
+  });
 
 export const referenceOpenings = [
   ['Danish gambit', 'e4 e5 d4 exd4 c3 dxc3 Bc4 cxb2 Bxb2'],
@@ -29,4 +41,5 @@ export const referencePositions = referenceOpenings
       name: 'Rook ending · b',
       fen: '8/5p1k/4p1p1/7p/3R3P/6P1/5PK1/4r3 b - - 0 35',
     },
-  ]);
+  ])
+  .concat(extraPositions);

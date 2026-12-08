@@ -134,7 +134,7 @@ try {
     };
   }
   const report = {
-    suite: mode ? 'choux-reference-v2' : 'choux-reference-v3-mctx',
+    suite: mode ? 'choux-reference-v4' : 'choux-reference-v4-mctx',
     moveBudgetMs,
     mode: mode?.slice(2) ?? 'checkpoints',
     engine: stockfish.name,
